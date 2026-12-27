@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.30)
+project(CubeCover LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+
+if(NOT TARGET Geolio::geolio)
+    set(GEOLIO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../geolio" CACHE PATH "Geolio source tree")
+    option(GEOLIO_ENABLE_COMISO "Enable CoMISo integer rounding" OFF)
+    set(LIBIGL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libigl" CACHE PATH "libigl source tree")
+    add_subdirectory(cmake/geolio)
+endif()
+
+if(NOT TARGET Geolio::CubeCover)
+    message(FATAL_ERROR "Update Geolio to a checkout with CubeCover support")
+endif()
+
+foreach(cli IN ITEMS CubeCover AlgoHexCubeCover)
+    add_executable(${cli} src/main.cpp)
+    if(MSVC)
+        target_compile_options(${cli} PRIVATE /utf-8)
+    endif()
+    target_link_libraries(${cli} PRIVATE Geolio::geolio)
+endforeach()
+target_compile_definitions(AlgoHexCubeCover PRIVATE USE_ALGOHEX_CUBECOVER)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME help COMMAND CubeCover --help)
+    set(data "${CMAKE_CURRENT_SOURCE_DIR}/data")
+    set(inputs -i "${data}/cube.mesh" -f "${data}/cube.fra")
+    add_test(NAME missing_field COMMAND CubeCover -i "${data}/cube.mesh")
+    add_test(NAME wrong_count COMMAND CubeCover -i "${data}/bipyramid.mesh" -f "${data}/cube.fra")
+    add_test(NAME invalid_scale COMMAND CubeCover ${inputs} -s 0)
+    add_test(NAME removed_output_alias COMMAND CubeCover ${inputs} --out-mesh lost.mesh)
+    set_tests_properties(missing_field wrong_count invalid_scale removed_output_alias PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME grid COMMAND CubeCover ${inputs} --mode grid --align-boundary --align-singular-edges -o grid.hexex)
+    add_test(NAME parameterization COMMAND "${CMAKE_COMMAND}"
+        "-DCLI=$<TARGET_FILE:CubeCover>" "-DDATA=${data}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.cmake")
+
+    add_test(NAME algohex_help COMMAND AlgoHexCubeCover --help)
+    add_test(NAME algohex_target COMMAND AlgoHexCubeCover ${inputs} --target-hex-cells 8
+        --max-stiffening-iters 2 --stiffening-weight 3 --repair-iterations 0 -o target.hexex)
+    set_tests_properties(algohex_target PROPERTIES PASS_REGULAR_EXPRESSION "Minimum Jacobian determinant: 8")
+    add_test(NAME algohex_conflict COMMAND AlgoHexCubeCover ${inputs} -s 2 --target-hex-cells 8)
+    add_test(NAME algohex_weight COMMAND AlgoHexCubeCover ${inputs} --stiffening-weight 0.5)
+    add_test(NAME algohex_iterations COMMAND AlgoHexCubeCover ${inputs} --repair-iterations -1)
+    set_tests_properties(algohex_conflict algohex_weight algohex_iterations PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME algohex_parameterization COMMAND "${CMAKE_COMMAND}"
+        "-DCLI=$<TARGET_FILE:AlgoHexCubeCover>" "-DDATA=${data}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.cmake")
+endif()
